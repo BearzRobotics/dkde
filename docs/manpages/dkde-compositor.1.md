@@ -1,4 +1,4 @@
-% DKDE-COMPOSITOR(1) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-COMPOSITOR(1) Version 0.3.9-rc33 | DKDE Manual
 % dkde
 % 2026
 
@@ -291,4 +291,4 @@ SPDX-License-Identifier: GPL-2.0-or-later
 Source code and issue tracker: https://github.com/BearzRobotics/dkde (releases and issues are under it).
 
 # VERSION
-This manual describes dkde-compositor 0.3.9-rc32 and the unreleased work after it.
+This manual describes dkde-compositor 0.3.9-rc33.

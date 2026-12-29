@@ -1,4 +1,4 @@
-% DKDE-PDF(1) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-PDF(1) Version 0.3.9-rc33 | DKDE Manual
 % dkde
 % 2026
 

@@ -1,4 +1,4 @@
-% DKDE-GREETER-START(8) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-GREETER-START(8) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -62,4 +62,4 @@ Warning: do not run **dkde-greeter-start** without an option in your own desktop
 dkde-greeter(1), dkde-greeter-session(8), dkde-compositor(1)
 
 # VERSION
-Describes dkde-greeter-start from DKDE 0.3.9-rc32 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-greeter-start from DKDE 0.3.9-rc33. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

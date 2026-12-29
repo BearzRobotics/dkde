@@ -1,4 +1,4 @@
-% DKDE-EDIT(1) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-EDIT(1) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -270,4 +270,4 @@ Files are never interpreted as shell text. Git integration runs **git** in the f
 **edit.toml**(5), **term.toml**(5), dkde-files(1), dkde-hex(1), dkde-help(1)
 
 # VERSION
-Describes dkde-edit from DKDE 0.3.9-rc32 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-edit from DKDE 0.3.9-rc33. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

@@ -1,4 +1,4 @@
-% DKDE-CALENDAR(1) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-CALENDAR(1) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -583,4 +583,4 @@ Events: New event (the button, File, or Ctrl+N), or Edit and Del beside an event
 Source code: https://github.com/BearzRobotics/dkde
 
 # VERSION
-This manual describes dkde-calendar version 0.3.9-rc32.
+This manual describes dkde-calendar version 0.3.9-rc33.

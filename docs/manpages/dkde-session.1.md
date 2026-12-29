@@ -1,4 +1,4 @@
-% DKDE-SESSION(1) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-SESSION(1) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -359,4 +359,4 @@ Programs that look at drives hang for a minute
 dkde-greeter(1), dkde-greeter-session(8), dkde-greeter-start(8), dkde-seatd(8), dkde-compositor(1), dkde-wm(1), dkde-xcomp(1), dkde-panel(1), dkde-idle(1), dkde-polkit(1), dkde-setup(1), dkde.toml(5), greeter.toml(5), panel.toml(5), compositor.toml(5)
 
 # VERSION
-Describes dkde-session from DKDE 0.3.9-rc32 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde (releases and issues under it).
+Describes dkde-session from DKDE 0.3.9-rc33. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde (releases and issues under it).

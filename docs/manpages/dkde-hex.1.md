@@ -1,4 +1,4 @@
-% DKDE-HEX(1) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-HEX(1) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -234,4 +234,4 @@ Downloads of the Kaitai and ImHex collections use git, or curl/wget with tar, fr
 **hex.toml**(5), dkde-edit(1), dkde-parted(1), dkde-help(1)
 
 # VERSION
-Describes dkde-hex from DKDE 0.3.9-rc32 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-hex from DKDE 0.3.9-rc33. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

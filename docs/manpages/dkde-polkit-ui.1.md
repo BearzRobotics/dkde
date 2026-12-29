@@ -1,4 +1,4 @@
-% DKDE-POLKIT-UI(1) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-POLKIT-UI(1) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -114,4 +114,4 @@ No fingerprint or other graphical factors beyond what PAM prompts as text.
 dkde-polkit(1), dkde-session(1), pkexec(1), polkit(8)
 
 # VERSION
-Describes dkde-polkit-ui from DKDE 0.3.9-rc32 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-polkit-ui from DKDE 0.3.9-rc33. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

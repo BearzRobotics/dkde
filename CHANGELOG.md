@@ -2,7 +2,7 @@
 
 All notable changes to DKDE. Versions are the git tags (`vX.Y.Z`); the commit log has the detail.
 
-## Unreleased
+## 0.3.9-rc33 (2026-12-28)
 
 - **GTK 4.24 warning "Use GtkSettings:gtk-interface-color-scheme instead" on every start.** `common.style` set `gtk-application-prefer-dark-theme`, which GTK 4.20 deprecated. It now sets `gtk-interface-color-scheme` (dark or light) on GTK 4.20 and later and the old property on older GTK (`style.setDarkPreference`, `darkPreferred`, `darkPropertyName`); dkde-edit reads and watches the same property. Checked: dkde-term and dkde-edit start with no such warning, and dkde-edit with `dark = true` is still dark. `tests/term-session.py` runs with `GIO_USE_VFS=local`, so it no longer leaves a `dkde-term-session-*` folder with a dead gvfs mount in /tmp.
 - **dkde-store (apk): every package of the repositories was shown as installed.** The installed list was read with `apk query '*'`, which in apk-tools 3.0.15 matches the repositories' packages as well as the installed ones (7702 entries against 1693 installed on the build machine), so about four packages in five carried the Installed badge and a Remove button. The step now passes `--installed`; the "commands" test checks it. Checked by running both commands by hand; the unit test itself could not be run after the `-devel` packages were removed from this machine (see the handoff).

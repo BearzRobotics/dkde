@@ -1,4 +1,4 @@
-% DKDE-POLKIT(1) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-POLKIT(1) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -151,4 +151,4 @@ Linux with polkit (checked against polkit 127's behaviour), D-Bus, and logind or
 dkde-polkit-ui(1), dkde-session(1), dkde-settings(1), pkexec(1), polkit(8), pkcheck(1)
 
 # VERSION
-Describes dkde-polkit from DKDE 0.3.9-rc32 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-polkit from DKDE 0.3.9-rc33. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

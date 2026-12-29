@@ -1,4 +1,4 @@
-% DKDE-RUN(1) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-RUN(1) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -269,4 +269,4 @@ dkde-stream(1), dkde-compositor(1), dkde-session(1), dkde-seatd(8), dkde.toml(5)
 *docs/dkde-run-ubuntu.md* and *docs/dkde-run-resources.md* in the source tree describe group setup on Ubuntu and the resources a run uses.
 
 # VERSION
-Describes dkde-run from DKDE 0.3.9-rc32 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde (releases and issues under it).
+Describes dkde-run from DKDE 0.3.9-rc33. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde (releases and issues under it).

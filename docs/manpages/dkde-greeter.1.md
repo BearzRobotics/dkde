@@ -1,4 +1,4 @@
-% DKDE-GREETER(1) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-GREETER(1) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -179,4 +179,4 @@ The login screen's look (a flat dark box with the account's name and password fi
 dkde-greeter-session(8), dkde-greeter-start(8), dkde-guest(8), dkde-session(1), dkde-settings(1), greeter.toml(5), dkde.toml(5), greetd(1), greetd-ipc(7)
 
 # VERSION
-Describes dkde-greeter from DKDE 0.3.9-rc32 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-greeter from DKDE 0.3.9-rc33. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

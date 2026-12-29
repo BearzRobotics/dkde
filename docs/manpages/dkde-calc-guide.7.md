@@ -1,4 +1,4 @@
-% DKDE-CALC-GUIDE(7) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-CALC-GUIDE(7) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -398,4 +398,4 @@ Each row of the Graph pane is a function of x: **x²/4 − 1**, **sin(x)**, **f*
 dkde-calc(1), calc.toml(5), dkde-calendar(1), dkde-help(1)
 
 # VERSION
-This guide describes dkde-calc 0.3.9-rc32.
+This guide describes dkde-calc 0.3.9-rc33.

@@ -1,4 +1,4 @@
-% DKDE-GUEST(8) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-GUEST(8) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-14
 
@@ -68,4 +68,4 @@ Turn it on, once, as root:
 dkde-greeter(1), greeter.toml(5), dkde-greeter-session(8), pam_exec(8)
 
 # VERSION
-Describes dkde-guest from DKDE 0.3.9-rc32 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-guest from DKDE 0.3.9-rc33. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

@@ -1,4 +1,4 @@
-% DKDE-SNAP(1) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-SNAP(1) Version 0.3.9-rc33 | DKDE Manual
 % dkde
 % 2026
 
@@ -158,4 +158,4 @@ Source code and releases: https://github.com/BearzRobotics/dkde
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-snap 0.3.9-rc32.
+This manual describes dkde-snap 0.3.9-rc33.

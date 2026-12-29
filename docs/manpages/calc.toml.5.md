@@ -1,4 +1,4 @@
-% CALC.TOML(5) Version 0.3.9-rc32 | DKDE Manual
+% CALC.TOML(5) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -105,4 +105,4 @@ Nothing I change in the calculator is saved
 dkde-calc(1), dkde-calc-guide(7), calendar.toml(5)
 
 # VERSION
-This manual describes the file as read by dkde-calc 0.3.9-rc32.
+This manual describes the file as read by dkde-calc 0.3.9-rc33.

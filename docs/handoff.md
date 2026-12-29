@@ -8,7 +8,17 @@ held had moved into the sections below; `git log -- docs/handoff.md` has them.
 Read `ai/AGENTS.md` (engineering standards), `docs/rules.md` (rules learned the hard way,
 gathered from code comments) and `CONTRIBUTING.md` first.
 
-## Start here (2026-12-27: rc32 released)
+## Start here (2026-12-28: rc33 cut)
+
+**rc33 (2026-12-28)** is rc32 plus: dkde-term F10 reaches the program, also in the editor's and file manager's terminal panels
+(issue #1, `tests/term-f10.py`); dkde-store apk list showed every repository package as installed (`apk query --installed`);
+the GTK 4.24 `gtk-interface-color-scheme` warning; `tests/term-session.py` leaves no gvfs mount folder. **The full
+`zig build test` was NOT run for rc33**: the build machine's `-devel` packages (the `.dkde-build` virtual package) were purged by an
+apk transaction at 21:21 on 2026-12-28, so nothing that links GTK builds normally. dkde-term, dkde-edit and dkde-store were built and
+linked with a scratch folder of `lib*.so` symlinks (`--search-prefix`), which does not reach the test build (needs headers). Run the
+suite once the devel packages are back. `tests/runtime-independence.sh` reports `FAIL snip: exited with 0 within 4s` headless (not investigated).
+
+## (2026-12-27: rc32 released)
 
 **State of the tree.** `v0.3.9-rc32` is committed (`c7b34184`), tagged, pushed and published as a GitHub pre-release
 (https://github.com/BearzRobotics/dkde/releases/tag/v0.3.9-rc32, 2026-12-27) at the owner's request, after audit rounds

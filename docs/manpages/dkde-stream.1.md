@@ -1,4 +1,4 @@
-% DKDE-STREAM(1) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-STREAM(1) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -196,4 +196,4 @@ Stuck key after switching consoles
 dkde-run(1), dkde-compositor(1), dkde-term(1)
 
 # VERSION
-Describes dkde-stream from DKDE 0.3.9-rc32 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-stream from DKDE 0.3.9-rc33. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde

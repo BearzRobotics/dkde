@@ -1,4 +1,4 @@
-% dkde-store(1) Version 0.3.9-rc32 | DKDE Manual
+% dkde-store(1) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-18
 
@@ -269,4 +269,4 @@ Releases: https://github.com/BearzRobotics/dkde/releases
 Issue tracker: https://github.com/BearzRobotics/dkde/issues
 
 # VERSION
-This manual describes dkde-store as of DKDE 0.3.9-rc32 (with later unreleased changes). The design notes are in docs/appstore.md in the source tree.
+This manual describes dkde-store as of DKDE 0.3.9-rc33. The design notes are in docs/appstore.md in the source tree.

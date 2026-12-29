@@ -3840,7 +3840,7 @@ fn stepSnap(t: *Toplevel, step: layout.Step) void {
 
 // ---- start ---------------------------------------------------------------------------------------------------
 
-const version = "0.3.9-rc32";
+const version = "0.3.9-rc33";
 
 const help_text =
     "dkde-compositor - DKDE's own Wayland compositor\n\n" ++

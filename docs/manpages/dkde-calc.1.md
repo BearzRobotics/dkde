@@ -1,4 +1,4 @@
-% DKDE-CALC(1) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-CALC(1) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -387,4 +387,4 @@ GPL-2.0-or-later. The version 2 text is in the LICENSE file of the source code.
 Source code: https://github.com/BearzRobotics/dkde
 
 # VERSION
-This manual describes dkde-calc 0.3.9-rc32.
+This manual describes dkde-calc 0.3.9-rc33.

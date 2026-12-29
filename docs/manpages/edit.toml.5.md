@@ -1,4 +1,4 @@
-% EDIT.TOML(5) Version 0.3.9-rc32 | DKDE Manual
+% EDIT.TOML(5) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 

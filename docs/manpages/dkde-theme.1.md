@@ -1,4 +1,4 @@
-% DKDE-THEME(1) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-THEME(1) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 

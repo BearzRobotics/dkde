@@ -1,4 +1,4 @@
-% DKDE-GREETER-SESSION(8) Version 0.3.9-rc32 | DKDE Manual
+% DKDE-GREETER-SESSION(8) Version 0.3.9-rc33 | DKDE Manual
 % DKDE contributors
 % 2026-12-13
 
@@ -135,4 +135,4 @@ POSIX **sh**. Under systemd or elogind there is no seatd wait. Service files for
 dkde-greeter(1), dkde-greeter-start(8), dkde-session(1), dkde-seatd(8), dkde-compositor(1), greeter.toml(5), greetd(1)
 
 # VERSION
-Describes dkde-greeter-session from DKDE 0.3.9-rc32 plus unreleased work. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
+Describes dkde-greeter-session from DKDE 0.3.9-rc33. Licence GPL-2.0-or-later. Project: https://github.com/BearzRobotics/dkde
