@@ -132,7 +132,9 @@ def run(bindir):
             "XDG_CACHE_HOME": str(home / "cache"), "XDG_STATE_HOME": str(home / "state"),
             "XDG_RUNTIME_DIR": str(tmp), "DKDE_DATA_DIR": str(ROOT / "data"), "DKDE_NO_AUTOSTART": "1",
             "WLR_BACKENDS": "headless", "WLR_LIBINPUT_NO_DEVICES": "1", "WLR_RENDERER": "pixman",
-            "GDK_BACKEND": "wayland", "GDK_DEBUG": "no-portals", "GSK_RENDERER": "cairo", "LANG": "C.UTF-8",
+            "GDK_BACKEND": "wayland", "GDK_DEBUG": "no-portals",
+            # No gvfs daemon and fuse mount in the throwaway runtime folder (a dead mount cannot be deleted).
+            "GIO_USE_VFS": "local", "GIO_USE_VOLUME_MONITOR": "unix", "GSK_RENDERER": "cairo", "LANG": "C.UTF-8",
         }
         proc = subprocess.Popen(["dbus-run-session", "--", "labwc", "-C", str(home / "rc"), "-s", str(script)],
                                 env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

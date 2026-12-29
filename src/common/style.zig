@@ -49,6 +49,40 @@ const dark_surfaces =
 ;
 
 /// The sheet for high contrast and the focus ring (empty when neither is on).
+/// GTK 4.20 made `gtk-interface-color-scheme` the setting for light or dark and deprecated
+/// `gtk-application-prefer-dark-theme`; GTK 4.24 logs "Use GtkSettings:gtk-interface-color-scheme instead"
+/// whenever the old one is set. Older GTK has only the old one.
+fn hasColorScheme() bool {
+    return gtk.getMajorVersion() > 4 or (gtk.getMajorVersion() == 4 and gtk.getMinorVersion() >= 20);
+}
+
+/// The name of the GtkSettings property that holds the dark preference on this GTK, for a `notify` detail.
+pub fn darkPropertyName() [:0]const u8 {
+    return if (hasColorScheme()) "gtk-interface-color-scheme" else "gtk-application-prefer-dark-theme";
+}
+
+/// Tells GTK's own widgets to be dark or light.
+pub fn setDarkPreference(settings: *gtk.Settings, dark: bool) void {
+    const object = settings.as(gobject.Object);
+    if (hasColorScheme()) {
+        const scheme: gtk.InterfaceColorScheme = if (dark) .dark else .light;
+        object.set("gtk-interface-color-scheme", @as(c_int, @backingInt(scheme)), @as(?*anyopaque, null));
+    } else {
+        object.set("gtk-application-prefer-dark-theme", @as(c_int, @intFromBool(dark)), @as(?*anyopaque, null));
+    }
+}
+
+/// Whether GTK's own widgets are dark now (by the setting above, or by the system's preference).
+pub fn darkPreferred(settings: *gtk.Settings) bool {
+    var value: c_int = 0;
+    if (hasColorScheme()) {
+        settings.as(gobject.Object).get("gtk-interface-color-scheme", &value, @as(?*anyopaque, null));
+        return value == @backingInt(gtk.InterfaceColorScheme.dark);
+    }
+    settings.as(gobject.Object).get("gtk-application-prefer-dark-theme", &value, @as(?*anyopaque, null));
+    return value != 0;
+}
+
 pub fn accessibilityCss(high_contrast: bool, focus_ring: bool, dark: bool) [:0]const u8 {
     if (high_contrast) return if (dark)
         \\@define-color dkde_bg #000000;
@@ -262,7 +296,7 @@ pub const Appearance = struct {
         const settings = gtk.Settings.getDefault() orelse return;
         // Windows-style caption buttons on the right.
         settings.as(gobject.Object).set("gtk-decoration-layout", @as([*:0]const u8, ":minimize,maximize,close"), @as(?*anyopaque, null));
-        settings.as(gobject.Object).set("gtk-application-prefer-dark-theme", @as(c_int, @intFromBool(dark)), @as(?*anyopaque, null));
+        setDarkPreference(settings, dark);
         const effective_icons = self.applyIcons(settings);
         const font = self.config.getString(self.allocator, "appearance", "font", "") catch return;
         defer self.allocator.free(font);

@@ -250,7 +250,7 @@ pub const Editor = struct {
         _ = gobject.Object.signals.notify.connect(window, *Editor, &onActiveChanged, self, .{ .detail = "is-active" });
         _ = gobject.Object.signals.notify.connect(window, *Editor, &onFocusWidgetChanged, self, .{ .detail = "focus-widget" });
         if (gtk.Settings.getDefault()) |settings|
-            self.dark_handler = gobject.Object.signals.notify.connect(settings, *Editor, &onDarkChanged, self, .{ .detail = "gtk-application-prefer-dark-theme" });
+            self.dark_handler = gobject.Object.signals.notify.connect(settings, *Editor, &onDarkChanged, self, .{ .detail = common.style.darkPropertyName() });
         self.installShortcuts();
         if (std.c.getenv("DKDE_DEBUG_MINWIDTH") != null) {
             const parts = [_]struct { n: []const u8, w: *gtk.Widget }{
@@ -415,9 +415,7 @@ pub const Editor = struct {
 
     fn isDark() bool {
         const settings = gtk.Settings.getDefault() orelse return false;
-        var value: c_int = 0;
-        settings.as(gobject.Object).get("gtk-application-prefer-dark-theme", &value, @as(?*anyopaque, null));
-        return value != 0;
+        return common.style.darkPreferred(settings);
     }
 
     fn onDarkChanged(_: *gtk.Settings, _: *gobject.ParamSpec, self: *Editor) callconv(.c) void {
