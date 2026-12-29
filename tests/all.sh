@@ -67,6 +67,7 @@ check "own dialogs open and close" python3 -I tests/dialogs-x11.py
 check "dkde-session --inline" python3 -I tests/inline-session.py
 check "terminal session saved and restored" python3 -I tests/term-session.py
 check "dkde-osk type on X11" python3 -I tests/osk-type.py
+check "dkde-term F10 reaches the program" python3 -I tests/term-f10.py
 
 # The compositor again with the socket tests look through, in a folder of its
 # own so that zig-out/bin stays as a release is built.

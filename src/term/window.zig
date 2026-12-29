@@ -259,6 +259,10 @@ pub const TermWindow = struct {
         };
 
         window.as(gtk.Window).setTitle(common.tr("Terminal"));
+        // GTK gives every window an F10 shortcut (capture phase) that opens the menu bar. The bar below is
+        // never shown, so GTK falls back to moving the focus into the title bar and eats F10 and every
+        // key after it until a click (issue #1). F10 belongs to the program in the terminal (htop, mc).
+        window.as(gtk.Window).setHandleMenubarAccel(0);
         const last = common.winmemory.load(config, "terminal", .term, .{ .width = 900, .height = 560 });
         const w = last.width;
         const h = last.height;
